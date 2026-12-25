@@ -2,22 +2,130 @@
 <html lang="bn">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>আমার ওয়েবসাইট</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live Room</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <style>
-body{font-family:sans-serif;background:linear-gradient(135deg,#667eea,#764ba2);color:white;text-align:center;padding:40px 20px;margin:0}
-.card{background:white;color:#333;border-radius:20px;padding:30px 20px;max-width:400px;margin:30px auto;box-shadow:0 10px 30px rgba(0,0,0,.3)}
-h1{font-size:32px}
-button{background:#667eea;color:white;border:none;padding:15px 30px;border-radius:50px;font-size:18px;cursor:pointer}
+body{font-family:sans-serif;background:#111;color:#fff;text-align:center;padding:15px}
+video{width:100%;max-width:500px;background:#000;border-radius:12px;margin:10px 0}
+button,input{padding:12px;margin:5px;border-radius:8px;border:0;font-size:16px}
+button{background:#0a84ff;color:#fff}
+.live{color:red;font-weight:bold}
 </style>
 </head>
 <body>
-<h1>🌐 আমার ওয়েবসাইট</h1>
-<p>স্বাগতম মনোজ!</p>
-<div class="card">
-<h2>হ্যালো 👋</h2>
-<p>এটা আমার প্রথম ওয়েবসাইট। টাচ করলেই খুলে যায়!</p>
-<button onclick="alert('তুমি পেরেছো মনোজ! 🎉')">এখানে টাচ করো</button>
+<h2>Live Room</h2>
+<p id="timeMsg"></p>
+<div id="login">
+<input id="phone" placeholder="তোমার ফোন নম্বর">
+<br>
+<button onclick="start('admin')">আমি Admin</button>
+<button onclick="start('viewer')">আমি Viewer</button>
 </div>
+
+<div id="room" style="display:none">
+<p id="status">অপেক্ষা করছি...</p>
+<p class="live" id="liveText"></p>
+<video id="remoteVideo" autoplay playsinline></video>
+<video id="myVideo" autoplay muted playsinline></video>
+
+<div id="adminPanel" style="display:none">
+<input type="file" id="file" accept="video/*">
+<video id="shareVideo" controls playsinline></video>
+<br>
+<button onclick="playShare()">Play করে পাঠাও</button>
+<button onclick="stopShare()">Pause / Delete</button>
+</div>
+<button id="stopBtn" style="display:none;background:red" onclick="stopCamera()">ক্যামেরা বন্ধ করো</button>
+</div>
+
+<script>
+function checkTime(){
+  const h=new Date().getHours();
+  if(h<20){ document.getElementById('timeMsg').innerText='রুম রাত ৮টায় খুলবে'; }
+}
+checkTime();
+
+const ADMIN_ID='monoj-live-room-2026';
+let peer, conn, myStream, shareCall;
+
+async function start(role){
+  const phone=document.getElementById('phone').value.trim();
+  if(phone.length<10){alert('ঠিক ফোন নম্বর দাও');return;}
+  document.getElementById('login').style.display='none';
+  document.getElementById('room').style.display='block';
+
+  if(role==='admin'){
+    document.getElementById('adminPanel').style.display='block';
+    peer=new Peer(ADMIN_ID);
+    peer.on('open',()=>status('Viewer এর জন্য অপেক্ষা করছি...'));
+    peer.on('connection',c=>{
+      conn=c;
+      c.on('data',d=>{
+        if(confirm(d.phone+' জয়েন করতে চায়। Accept করবে?')){
+          c.send({type:'accept'});
+          status('Accept করা হয়েছে, ক্যামেরা আসছে...');
+        }else c.send({type:'reject'});
+      });
+    });
+    peer.on('call',call=>{
+      call.answer();
+      call.on('stream',s=>{
+        document.getElementById('remoteVideo').srcObject=s;
+        document.getElementById('liveText').innerText='● LIVE';
+        status('Viewer লাইভ আছে');
+      });
+    });
+  }else{
+    peer=new Peer();
+    peer.on('open',()=>{
+      conn=peer.connect(ADMIN_ID);
+      conn.on('open',()=>{ conn.send({phone}); status('Admin এর Accept এর অপেক্ষা...'); });
+      conn.on('data',async d=>{
+        if(d.type==='reject'){alert('Admin Accept করেনি');return;}
+        if(d.type==='accept'){
+          myStream=await navigator.mediaDevices.getUserMedia({video:true,audio:true});
+          document.getElementById('myVideo').srcObject=myStream;
+          document.getElementById('liveText').innerText='● LIVE - Admin তোমাকে দেখছে';
+          document.getElementById('stopBtn').style.display='inline-block';
+          peer.call(ADMIN_ID,myStream);
+          status('তুমি লাইভ আছো');
+        }
+        if(d.type==='stopShare'){
+          document.getElementById('remoteVideo').srcObject=null;
+          status('Admin ভিডিও বন্ধ করেছে');
+        }
+      });
+    });
+    peer.on('call',call=>{
+      call.answer();
+      call.on('stream',s=>{ document.getElementById('remoteVideo').srcObject=s; });
+    });
+  }
+}
+function status(t){document.getElementById('status').innerText=t;}
+
+document.getElementById('file').onchange=e=>{
+  const f=e.target.files[0];
+  if(f) document.getElementById('shareVideo').src=URL.createObjectURL(f);
+};
+function playShare(){
+  const v=document.getElementById('shareVideo');
+  v.play();
+  const stream=v.captureStream ? v.captureStream() : v.mozCaptureStream();
+  if(conn) shareCall=peer.call(conn.peer,stream);
+}
+function stopShare(){
+  const v=document.getElementById('shareVideo');
+  v.pause(); v.removeAttribute('src'); v.load();
+  if(shareCall) shareCall.close();
+  if(conn) conn.send({type:'stopShare'});
+}
+function stopCamera(){
+  if(myStream) myStream.getTracks().forEach(t=>t.stop());
+  document.getElementById('liveText').innerText='';
+  status('ক্যামেরা বন্ধ');
+}
+</script>
 </body>
 </html>
