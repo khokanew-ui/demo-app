@@ -8,24 +8,25 @@
 <style>
 body{font-family:sans-serif;background:#111;color:#fff;text-align:center;padding:15px}
 video{width:100%;max-width:500px;background:#000;border-radius:12px;margin:10px 0}
-button,input{padding:12px;margin:5px;border-radius:8px;border:0;font-size:16px}
+button,input{padding:14px;margin:6px;border-radius:10px;border:0;font-size:17px}
+#liveBtn{background:red;color:#fff;font-weight:bold;width:220px}
 button{background:#0a84ff;color:#fff}
-.live{color:red;font-weight:bold}
+.live{color:red;font-weight:bold;font-size:20px}
 </style>
 </head>
 <body>
 <h2>Live Room</h2>
 <p id="timeMsg"></p>
+
 <div id="login">
-<input id="phone" placeholder="তোমার ফোন নম্বর">
+<input id="phone" type="tel" placeholder="তোমার ফোন নম্বর">
 <br>
-<button onclick="start('admin')">আমি Admin</button>
-<button onclick="start('viewer')">আমি Viewer</button>
+<button id="liveBtn" onclick="start()">● LIVE</button>
 </div>
 
 <div id="room" style="display:none">
-<p id="status">অপেক্ষা করছি...</p>
-<p class="live" id="liveText"></p>
+<p class="live">● LIVE</p>
+<p id="status">শুরু হচ্ছে...</p>
 <video id="remoteVideo" autoplay playsinline></video>
 <video id="myVideo" autoplay muted playsinline></video>
 
@@ -40,70 +41,86 @@ button{background:#0a84ff;color:#fff}
 </div>
 
 <script>
-function checkTime(){
-  const h=new Date().getHours();
-  if(h<20){ document.getElementById('timeMsg').innerText='রুম রাত ৮টায় খুলবে'; }
-}
-checkTime();
+const h=new Date().getHours();
+if(h<20) document.getElementById('timeMsg').innerText='রুম রাত ৮টায় খুলবে';
 
-const ADMIN_ID='monoj-live-room-2026';
+const ADMIN_PHONE='9564345214';
+const ADMIN_ID='monoj-live-room-2026-x7';
+const config={config:{iceServers:[
+ {urls:'stun:stun.l.google.com:19302'},
+ {urls:'stun:stun1.l.google.com:19302'}
+]}};
 let peer, conn, myStream, shareCall;
 
-async function start(role){
-  const phone=document.getElementById('phone').value.trim();
+function status(t){document.getElementById('status').innerText=t;}
+
+function start(){
+  const phone=document.getElementById('phone').value.trim().replace(/\s/g,'').slice(-10);
   if(phone.length<10){alert('ঠিক ফোন নম্বর দাও');return;}
+
   document.getElementById('login').style.display='none';
   document.getElementById('room').style.display='block';
+  status('কানেক্ট হচ্ছে...');
 
-  if(role==='admin'){
+  if(phone===ADMIN_PHONE){
+    // Admin, কেউ বুঝবে না
     document.getElementById('adminPanel').style.display='block';
-    peer=new Peer(ADMIN_ID);
-    peer.on('open',()=>status('Viewer এর জন্য অপেক্ষা করছি...'));
+    peer=new Peer(ADMIN_ID,config);
+    peer.on('open',()=>status('অপেক্ষা করছি...'));
+    peer.on('error',e=>status('ভুল: '+e.type+' - রিফ্রেশ করে আবার LIVE চাপো'));
     peer.on('connection',c=>{
       conn=c;
       c.on('data',d=>{
-        if(confirm(d.phone+' জয়েন করতে চায়। Accept করবে?')){
-          c.send({type:'accept'});
-          status('Accept করা হয়েছে, ক্যামেরা আসছে...');
-        }else c.send({type:'reject'});
+        if(d.type==='join'){
+          if(confirm(d.phone+' জয়েন করতে চায়। Accept করবে?')){
+            c.send({type:'accept'});
+            status('Accept করা হয়েছে, ক্যামেরা আসছে...');
+          }else c.send({type:'reject'});
+        }
       });
     });
     peer.on('call',call=>{
       call.answer();
       call.on('stream',s=>{
         document.getElementById('remoteVideo').srcObject=s;
-        document.getElementById('liveText').innerText='● LIVE';
-        status('Viewer লাইভ আছে');
+        status('লাইভ চলছে');
       });
     });
   }else{
-    peer=new Peer();
+    // Viewer, সেও বুঝবে না
+    peer=new Peer(undefined,config);
+    peer.on('error',e=>status('ভুল: '+e.type));
     peer.on('open',()=>{
-      conn=peer.connect(ADMIN_ID);
-      conn.on('open',()=>{ conn.send({phone}); status('Admin এর Accept এর অপেক্ষা...'); });
+      status('কানেক্ট হচ্ছে...');
+      conn=peer.connect(ADMIN_ID,{reliable:true});
+      conn.on('open',()=>{
+        status('অপেক্ষা করো...');
+        conn.send({type:'join',phone:phone});
+      });
       conn.on('data',async d=>{
-        if(d.type==='reject'){alert('Admin Accept করেনি');return;}
+        if(d.type==='reject'){alert('এখন জয়েন করা যাচ্ছে না');return;}
         if(d.type==='accept'){
-          myStream=await navigator.mediaDevices.getUserMedia({video:true,audio:true});
+          status('ক্যামেরা খুলছি...');
+          try{
+            myStream=await navigator.mediaDevices.getUserMedia({video:true,audio:true});
+          }catch(e){status('ক্যামেরার অনুমতি দাও');return;}
           document.getElementById('myVideo').srcObject=myStream;
-          document.getElementById('liveText').innerText='● LIVE - Admin তোমাকে দেখছে';
           document.getElementById('stopBtn').style.display='inline-block';
           peer.call(ADMIN_ID,myStream);
           status('তুমি লাইভ আছো');
         }
         if(d.type==='stopShare'){
           document.getElementById('remoteVideo').srcObject=null;
-          status('Admin ভিডিও বন্ধ করেছে');
+          status('ভিডিও বন্ধ');
         }
       });
     });
     peer.on('call',call=>{
       call.answer();
-      call.on('stream',s=>{ document.getElementById('remoteVideo').srcObject=s; });
+      call.on('stream',s=>{document.getElementById('remoteVideo').srcObject=s;});
     });
   }
 }
-function status(t){document.getElementById('status').innerText=t;}
 
 document.getElementById('file').onchange=e=>{
   const f=e.target.files[0];
@@ -112,18 +129,17 @@ document.getElementById('file').onchange=e=>{
 function playShare(){
   const v=document.getElementById('shareVideo');
   v.play();
-  const stream=v.captureStream ? v.captureStream() : v.mozCaptureStream();
+  const stream=v.captureStream?v.captureStream():v.mozCaptureStream();
   if(conn) shareCall=peer.call(conn.peer,stream);
 }
 function stopShare(){
   const v=document.getElementById('shareVideo');
-  v.pause(); v.removeAttribute('src'); v.load();
+  v.pause();v.removeAttribute('src');v.load();
   if(shareCall) shareCall.close();
   if(conn) conn.send({type:'stopShare'});
 }
 function stopCamera(){
   if(myStream) myStream.getTracks().forEach(t=>t.stop());
-  document.getElementById('liveText').innerText='';
   status('ক্যামেরা বন্ধ');
 }
 </script>
